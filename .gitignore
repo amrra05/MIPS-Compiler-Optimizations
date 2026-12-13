@@ -6,4 +6,5 @@ venv/
 .env
 .idea/
 .vscode/
+.vs/
 .DS_Store
