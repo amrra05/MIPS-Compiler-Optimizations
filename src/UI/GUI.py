@@ -2,56 +2,81 @@ import copy
 import ctypes
 import difflib
 import tkinter as tk
+import sys
 from tkinter import filedialog, scrolledtext, ttk
+
+
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+
+from src.ast.ast_nodes import ASTNode
+from src.lexer.lexer import Lexer
+from src.parser.parser import Parser
 
 # =====================================================================
 # 1. PHASE 1 HOOKS
 # =====================================================================
-
-
 def run_lexer(code):
-    return [f"Line {i}: {line}" for i, line in enumerate(code.splitlines(), 1) if line.strip()]
+    return Lexer(code).tokenize()
 
 def run_parser(tokens):
-    return "Program\n  Assign(y = (x + 2) * 4)\n  Print(y)"
+    return Parser(tokens).parse()
 
 def run_codegen(ast, active_opts=None):
+
     return (
-        ".data\nx: .word 3\ny: .word 0\n\n"
-        ".text\nmain:\n"
-        "    lw  $t0, x\n"
-        "    li  $t1, 2\n"
-        "    add $t2, $t0, $t1\n"
-        "    li  $t3, 4\n"
-        "    mul $t4, $t2, $t3\n"
-        "    sw  $t4, y\n"
+        "# MIPS codegen not connected yet.\n"
+        f"# AST ready: {len(ast.functions)} function(s), {len(ast.statements)} statement(s).\n"
     )
 
 
 # =====================================================================
-# 2. PHASE 2 HOOKS
+# 2. PHASE 2
 # =====================================================================
 AST_OPTS = {
-    "cf":   ("Constant Folding (cf)",   lambda ast: ast + "\n  # [cf applied]"),
-    "dce":  ("Dead Code Elim (dce)",    lambda ast: ast + "\n  # [dce applied]"),
-    "alg":  ("Algebraic Simp (alg)",    lambda ast: ast + "\n  # [alg applied]"),
-    "sr":   ("Strength Reduction (sr)", lambda ast: ast + "\n  # [sr applied]"),
+    "cf":   ("Constant Folding (cf)",   lambda ast: ast),
+    "dce":  ("Dead Code Elim (dce)",    lambda ast: ast),
+    "alg":  ("Algebraic Simp (alg)",    lambda ast: ast),
+    "sr":   ("Strength Reduction (sr)", lambda ast: ast),
 }
 
 MIPS_OPTS = {
-    "peep": ("Peephole (peep)",         lambda mips: mips.replace("    li  $t1, 2\n", "")),
-    "ldst": ("Redundant Ld/St (ldst)",  lambda mips: mips.replace("    lw  $t0, x\n", "")),
+    "peep": ("Peephole (peep)",         lambda mips: mips),
+    "ldst": ("Redundant Ld/St (ldst)",  lambda mips: mips),
 }
 
 
 # =====================================================================
-# 3. PIPELINE RUNNER
+# 3. DISPLAY FORMATTERS & PIPELINE RUNNER
 # =====================================================================
+def format_tokens(tokens):
+    return "\n".join(f"L{t.line}:{t.column:<2}  {t.type:<14} {t.value!r}" for t in tokens)
+
+def format_ast(node, indent=0):
+    pad = "  " * indent
+    if isinstance(node, list):
+        return "\n".join(format_ast(item, indent) for item in node)
+    if not isinstance(node, ASTNode):
+        return f"{pad}{node!r}"
+    fields = {k: v for k, v in vars(node).items() if k not in ("line", "column") and v is not None}
+    simples = [f"{k}={v!r}" for k, v in fields.items() if not isinstance(v, (ASTNode, list))]
+    children = [(k, v) for k, v in fields.items() if isinstance(v, (ASTNode, list)) and v]
+    lines = [f"{pad}{node.__class__.__name__}" + (f"({', '.join(simples)})" if simples else "")]
+    for k, v in children:
+        if isinstance(v, list) and not isinstance(v[0], ASTNode):
+            lines.append(f"{pad}  {k}: {v!r}")
+        else:
+            lines.append(f"{pad}  {k}:")
+            lines.append(format_ast(v, indent + 2))
+    return "\n".join(lines)
+
 def count_instructions(mips):
     lines = [l.split("#", 1)[0].strip() for l in mips.splitlines()]
     return sum(1 for l in lines if l and not l.startswith(".") and not l.endswith(":"))
 
 def run_pipeline(code, selected_opts):
+    if not code.strip():
+        return {"ok": False, "log": "Error: Source code is empty.", "stats": "Baseline:  -\nOptimized: -\nSaved:     -"}
     try:
         tokens = run_lexer(code)
         ast = run_parser(tokens)
@@ -71,15 +96,15 @@ def run_pipeline(code, selected_opts):
         saved = ((base_n - opt_n) / base_n * 100) if base_n else 0.0
         return {
             "ok": True,
-            "tokens": "\n".join(map(str, tokens)) if isinstance(tokens, list) else str(tokens),
-            "ast": str(opt_ast),
+            "tokens": format_tokens(tokens),
+            "ast": format_ast(opt_ast),
             "baseline": baseline,
             "mips": opt_mips,
-            "log": f"Compiled OK.\nActive passes: {', '.join(selected_opts) or 'none'}",
+            "log": f"Compiled OK ({len(tokens)} tokens).\nActive passes: {', '.join(selected_opts) or 'none'}",
             "stats": f"Baseline:  {base_n}\nOptimized: {opt_n}\nSaved:     {saved:.1f}%",
         }
     except Exception as e:
-        return {"ok": False, "log": f"Error: {e}", "stats": "Baseline:  -\nOptimized: -\nSaved:     -"}
+        return {"ok": False, "log": f"{type(e).__name__}: {e}", "stats": "Baseline:  -\nOptimized: -\nSaved:     -"}
 
 
 # =====================================================================
@@ -91,6 +116,18 @@ except Exception:
     pass
 
 FONT = ("Consolas", 10)
+DEFAULT_CODE = (
+    "int a[5];\n"
+    "int i;\n"
+    "int x = 3;\n"
+    "int y;\n"
+    "y = (x + 2) * 4;\n"
+    "for (i = 0; i < 5; i = i + 1) {\n"
+    "    a[i] = i * y;\n"
+    "}\n"
+    "print(a[4]);\n"
+)
+
 root = tk.Tk()
 root.title("MIPS Compiler Playground")
 root.geometry("1200x700")
@@ -141,7 +178,8 @@ def run_compiler(_=None):
 def save_txt():
     path = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[("Text", "*.txt")])
     if path:
-        open(path, "w", encoding="utf-8").write(editor.get("1.0", "end-1c"))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(editor.get("1.0", "end-1c"))
 
 # Toolbar
 bar = ttk.Frame(root, padding=6)
@@ -158,7 +196,7 @@ paned.pack(fill="both", expand=True, padx=6, pady=6)
 
 left = ttk.PanedWindow(paned, orient="vertical")
 ed_frame, editor = make_box(left, "Source Code (.txt)", readonly=False, width=38)
-editor.insert("1.0", "int x = 3;\nint y;\ny = (x + 2) * 4;\nprint(y);\n")
+editor.insert("1.0", DEFAULT_CODE)
 con_frame, console = make_box(left, "Errors & Output", wrap="word", width=38)
 left.add(ed_frame, weight=3)
 left.add(con_frame, weight=1)
