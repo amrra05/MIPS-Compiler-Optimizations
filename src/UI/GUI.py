@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from src.ast.ast_nodes import ASTNode
 from src.lexer.lexer import Lexer
 from src.parser.parser import Parser
+from src.codegen.mips_generator import MIPSCodeGenerator
 
 # =====================================================================
 # 1. PHASE 1 HOOKS
@@ -24,10 +25,7 @@ def run_parser(tokens):
 
 def run_codegen(ast, active_opts=None):
 
-    return (
-        "# MIPS codegen not connected yet.\n"
-        f"# AST ready: {len(ast.functions)} function(s), {len(ast.statements)} statement(s).\n"
-    )
+    return MIPSCodeGenerator().generate(ast)
 
 
 # =====================================================================
