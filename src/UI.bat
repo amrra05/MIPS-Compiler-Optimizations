@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-python UI\GUI.py
-pause
+start "" pythonw "UI\GUI.py"
+exit
