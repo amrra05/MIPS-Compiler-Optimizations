@@ -97,8 +97,16 @@ def format_ast(node, indent=0):
     return "\n".join(lines)
 
 def count_instructions(mips):
-    lines = [l.split("#", 1)[0].strip() for l in mips.splitlines()]
-    return sum(1 for l in lines if l and not l.startswith(".") and not l.endswith(":"))
+    in_text, count = False, 0
+    for raw in mips.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line == ".text":
+            in_text = True
+        elif line == ".data":
+            in_text = False
+        elif in_text and line and not line.startswith(".") and not line.endswith(":"):
+            count += 1
+    return count
 
 def run_pipeline(code, selected_opts):
     if not code.strip():
