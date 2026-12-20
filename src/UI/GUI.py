@@ -24,23 +24,50 @@ def run_parser(tokens):
     return Parser(tokens).parse()
 
 def run_codegen(ast, active_opts=None):
-
     return MIPSCodeGenerator().generate(ast)
 
 
 # =====================================================================
-# 2. PHASE 2
+# 2. PHASE 2 HOOKS - HOW TO ADD AND TEST YOUR OPTIMIZATION
+# =====================================================================
+# Follow these 3 steps (do NOT edit the UI code below):
+#
+# STEP 1: Import your optimization function at the top of this file.
+#           - Example: `from src.passes.my_pass import my_pass`
+#
+# STEP 2: Add your pass to ONE of the three dicts below using:
+#           "short_flag": ("Display Name (short_flag)", your_function),
+#           if it is not already added.
+#
+#           - AST_OPTS:     takes a Program AST, RETURNS the optimized AST.
+#           - CODEGEN_OPTS: takes a Program AST, RETURNS a MIPS string
+#               (or set function to None to pass the flag into
+#               run_codegen / MIPSCodeGenerator automatically).
+#           - MIPS_OPTS:    takes a MIPS string, RETURNS the optimized MIPS.
+#           - Important: Your function MUST return the AST or MIPS string
+#               (do not return None).
+#
+# STEP 3: Save, run `python gui.py`, check your box on the right, and
+#         press F5. Checkboxes, Diff, and Stats update automatically.
 # =====================================================================
 AST_OPTS = {
     "cf":   ("Constant Folding (cf)",   lambda ast: ast),
-    "dce":  ("Dead Code Elim (dce)",    lambda ast: ast),
-    "alg":  ("Algebraic Simp (alg)",    lambda ast: ast),
-    "sr":   ("Strength Reduction (sr)", lambda ast: ast),
+    "cp":   ("Local Constant Propagation (cp)",   lambda ast: ast),
+    "copy": ("Copy Propagation (copy)", lambda ast: ast),
+    "alg":  ("Algebraic Simplification (alg)",  lambda ast: ast),
+    "sr":  ("Strength Reduction (sr)",  lambda ast: ast),
+    "dce": ("Dead Code Elimination (dce)",  lambda ast: ast),
+    "uce": ("Unreachable Code Elimination (uce)",  lambda ast: ast),
+}
+CODEGEN_OPTS = {
+    "isel": ("Instruction Select (isel)", None),
 }
 
+
 MIPS_OPTS = {
-    "peep": ("Peephole (peep)",         lambda mips: mips),
-    "ldst": ("Redundant Ld/St (ldst)",  lambda mips: mips),
+    "jump": ("Jump Threading (jump)", lambda mips: mips),
+    "peep": ("Peephole Optimization (peep)",         lambda mips: mips),
+    "ldst": ("Redundant Ld/St Elimination (ldst)",  lambda mips: mips),
 }
 
 
@@ -80,12 +107,25 @@ def run_pipeline(code, selected_opts):
         ast = run_parser(tokens)
         baseline = run_codegen(ast, [])
 
+        # 1. AST passes
         opt_ast = copy.deepcopy(ast)
+        ran_ast = False
         for f in selected_opts:
             if f in AST_OPTS:
                 opt_ast = AST_OPTS[f][1](opt_ast)
+                ran_ast = True
 
-        opt_mips = run_codegen(opt_ast, selected_opts) if selected_opts else baseline
+        # 2. Codegen passes (custom generator function or flag passed to run_codegen)
+        cg_flags = [f for f in selected_opts if f in CODEGEN_OPTS]
+        cg_fns = [CODEGEN_OPTS[f][1] for f in cg_flags if CODEGEN_OPTS[f][1]]
+        if cg_fns:
+            opt_mips = cg_fns[-1](opt_ast)
+        elif cg_flags or ran_ast:
+            opt_mips = run_codegen(opt_ast, cg_flags)
+        else:
+            opt_mips = baseline
+
+        # 3. MIPS passes
         for f in selected_opts:
             if f in MIPS_OPTS:
                 opt_mips = MIPS_OPTS[f][1](opt_mips)
@@ -103,7 +143,6 @@ def run_pipeline(code, selected_opts):
         }
     except Exception as e:
         return {"ok": False, "log": f"{type(e).__name__}: {e}", "stats": "Baseline:  -\nOptimized: -\nSaved:     -"}
-
 
 # =====================================================================
 # 4. TKINTER UI
@@ -207,7 +246,7 @@ for name in ("MIPS", "Diff", "AST", "Lexer"):
 right = ttk.Frame(paned)
 opt_box = ttk.LabelFrame(right, text=" Optimizations ", padding=8)
 opt_box.pack(fill="x", pady=(0, 8))
-for f, (label, _) in {**AST_OPTS, **MIPS_OPTS}.items():
+for f, (label, _) in {**AST_OPTS, **CODEGEN_OPTS, **MIPS_OPTS}.items():
     opt_vars[f] = tk.BooleanVar(value=False)
     ttk.Checkbutton(opt_box, text=label, variable=opt_vars[f], command=lambda k=f: sync_opts(k)).pack(anchor="w", pady=2)
 
