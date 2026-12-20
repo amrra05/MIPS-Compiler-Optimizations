@@ -13,6 +13,7 @@ from src.ast.ast_nodes import ASTNode
 from src.lexer.lexer import Lexer
 from src.parser.parser import Parser
 from src.codegen.mips_generator import MIPSCodeGenerator
+from src.optimization.algebraic_simplification import algebraic_simplify
 
 # =====================================================================
 # 1. PHASE 1 HOOKS
@@ -51,13 +52,13 @@ def run_codegen(ast, active_opts=None):
 #         press F5. Checkboxes, Diff, and Stats update automatically.
 # =====================================================================
 AST_OPTS = {
-    "cf":   ("Constant Folding (cf)",   lambda ast: ast),
-    "cp":   ("Local Constant Propagation (cp)",   lambda ast: ast),
-    "copy": ("Copy Propagation (copy)", lambda ast: ast),
-    "alg":  ("Algebraic Simplification (alg)",  lambda ast: ast),
-    "sr":  ("Strength Reduction (sr)",  lambda ast: ast),
-    "dce": ("Dead Code Elimination (dce)",  lambda ast: ast),
-    "uce": ("Unreachable Code Elimination (uce)",  lambda ast: ast),
+    "cf":   ("Constant Folding (cf)",   None),
+    "cp":   ("Local Constant Propagation (cp)",   None),
+    "copy": ("Copy Propagation (copy)", None),
+    "alg":  ("Algebraic Simplification (alg)",    algebraic_simplify),
+    "sr":  ("Strength Reduction (sr)",  None),
+    "dce": ("Dead Code Elimination (dce)",  None),
+    "uce": ("Unreachable Code Elimination (uce)",  None),
 }
 CODEGEN_OPTS = {
     "isel": ("Instruction Select (isel)", None),
@@ -65,9 +66,9 @@ CODEGEN_OPTS = {
 
 
 MIPS_OPTS = {
-    "jump": ("Jump Threading (jump)", lambda mips: mips),
-    "peep": ("Peephole Optimization (peep)",         lambda mips: mips),
-    "ldst": ("Redundant Ld/St Elimination (ldst)",  lambda mips: mips),
+    "jump": ("Jump Threading (jump)", None),
+    "peep": ("Peephole Optimization (peep)", None),
+    "ldst": ("Redundant Ld/St Elimination (ldst)", None),
 }
 
 
@@ -154,15 +155,43 @@ except Exception:
 
 FONT = ("Consolas", 10)
 DEFAULT_CODE = (
-    "int a[5];\n"
-    "int i;\n"
-    "int x = 3;\n"
-    "int y;\n"
-    "y = (x + 2) * 4;\n"
-    "for (i = 0; i < 5; i = i + 1) {\n"
-    "    a[i] = i * y;\n"
+    "int compute(int n) {\n"
+    "    int res = n * 4;\n"
+    "    if (n > 0) {\n"
+    "        if (n > 1) {\n"
+    "            res = res + 2;\n"
+    "        } else {\n"
+    "            res = res + 1;\n"
+    "        }\n"
+    "    } else {\n"
+    "        res = 0;\n"
+    "    }\n"
+    "    return res;\n"
+    "    res = 999;\n"
     "}\n"
-    "print(a[4]);\n"
+    "\n"
+    "int k = 2 + 3 * 4;\n"
+    "int c = 5;\n"
+    "int p = c + 10;\n"
+    "int x = compute(3);\n"
+    "int y = x;\n"
+    "int a = (y - 0) * 1 + (0 + x * 0) + (c - c);\n"
+    "int s = x * 8;\n"
+    "int dead = 77;\n"
+    "dead = 88;\n"
+    "if (0) {\n"
+    "    x = 999;\n"
+    "}\n"
+    "int arr[4];\n"
+    "int i;\n"
+    "for (i = 0; i < 4; i = i + 1) {\n"
+    "    arr[i] = i * 2 + 1;\n"
+    "}\n"
+    "print(k);\n"
+    "print(p);\n"
+    "print(a);\n"
+    "print(s);\n"
+    "print(arr[3]);\n"
 )
 
 root = tk.Tk()
