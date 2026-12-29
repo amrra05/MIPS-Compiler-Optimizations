@@ -77,6 +77,8 @@ def check(program):
 
     for stmt in program.functions:
         if isinstance(stmt, ast.FunctionDecl):
+            if stmt.name == "main":
+                fail(stmt, "Function name 'main' is reserved")
             if stmt.name in functions:
                 fail(stmt, f"Duplicate function '{stmt.name}'")
             functions[stmt.name] = stmt
