@@ -42,8 +42,8 @@ class MIPSCodeGenerator:
         self.scopes = []
         self.global_scope = {}
 
-        self.declaration_labels = {}
-        self.parameter_labels = {}
+        self.function_frame_sizes = {}
+        self.current_frame_size = None
 
         self.label_counter = 0
         self.variable_counter = 0
@@ -144,39 +144,42 @@ class MIPSCodeGenerator:
 
     def _collect_function_storage(self, function):
         self.scopes = [self.global_scope.copy(), {}]
+        self.current_frame_size = 0
 
         for index, name in enumerate(function.params):
-            label = self._new_variable_label(name)
-
+            label = f"{8 + index * 4}($fp)"
             self.parameter_labels[(id(function), index)] = label
             self.scopes[-1][name] = label
-
-            self.data.append(f"{label}: .word 0")
 
         for statement in function.body:
             self._collect_statement(statement)
 
+        self.function_frame_sizes[id(function)] = self.current_frame_size
+        self.current_frame_size = None
         self.scopes = []
+
 
     def _collect_statement(self, statement):
 
         if isinstance(statement, VarDecl):
-            label = self._new_variable_label(statement.name)
-
+            if self.current_frame_size is None:
+                label = self._new_variable_label(statement.name)
+                self.data.append(f"{label}: .word 0")
+            else:
+                self.current_frame_size += 4
+                label = f"-{self.current_frame_size}($fp)"
             self.declaration_labels[id(statement)] = label
             self.scopes[-1][statement.name] = label
-
-            self.data.append(f"{label}: .word 0")
 
         elif isinstance(statement, ArrayDecl):
-            label = self._new_variable_label(statement.name)
-
+            if self.current_frame_size is None:
+                label = self._new_variable_label(statement.name)
+                self.data.append(f"{label}: .space {statement.size * 4}")
+            else:
+                self.current_frame_size += statement.size * 4
+                label = f"-{self.current_frame_size}($fp)"
             self.declaration_labels[id(statement)] = label
             self.scopes[-1][statement.name] = label
-
-            self.data.append(
-                f"{label}: .space {statement.size * 4}"
-            )
 
         elif isinstance(statement, IfStmt):
             self._collect_block(statement.then_body)
@@ -213,7 +216,6 @@ class MIPSCodeGenerator:
 
         if isinstance(statement, VarDecl):
             label = self.declaration_labels[id(statement)]
-            self.scopes[-1][statement.name] = label
 
             if statement.init_expr is not None:
                 result = self._generate_expression(
@@ -222,10 +224,29 @@ class MIPSCodeGenerator:
 
                 self._emit(f"sw {result}, {label}")
                 self._free_register(result)
+            elif label.endswith("($fp)"):
+                self._emit(f"sw $zero, {label}")
+
+            self.scopes[-1][statement.name] = label
+
+
+
 
         elif isinstance(statement, ArrayDecl):
             label = self.declaration_labels[id(statement)]
             self.scopes[-1][statement.name] = label
+            if label.endswith("($fp)") and statement.size > 0:
+                base = self._allocate_register()
+                end = self._allocate_register()
+                loop = self._new_label("zero_arr")
+                self._emit(f"addi {base}, $fp, {label[:-5]}")
+                self._emit(f"addi {end}, {base}, {statement.size * 4}")
+                self._emit(f"{loop}:")
+                self._emit(f"sw $zero, 0({base})")
+                self._emit(f"addi {base}, {base}, 4")
+                self._emit(f"bne {base}, {end}, {loop}")
+                self._free_register(end)
+                self._free_register(base)
 
         elif isinstance(statement, Assign):
             result = self._generate_expression(statement.expr)
@@ -540,6 +561,14 @@ class MIPSCodeGenerator:
 
         return result
 
+    def _emit_address(self, register, location):
+        if location.endswith("($fp)"):
+            self._emit(f"addi {register}, $fp, {location[:-5]}")
+        else:
+            self._emit(f"la {register}, {location}")
+
+
+
     def _load_array_element(self, expression):
         base_label = self._lookup_variable(expression.name)
 
@@ -549,7 +578,7 @@ class MIPSCodeGenerator:
 
         address = self._allocate_register()
 
-        self._emit(f"la {address}, {base_label}")
+        self._emit_address(address, base_label)
         self._emit(f"addu {address}, {address}, {index}")
         self._emit(f"lw {address}, 0({address})")
 
@@ -566,7 +595,7 @@ class MIPSCodeGenerator:
 
         address = self._allocate_register()
 
-        self._emit(f"la {address}, {base_label}")
+        self._emit_address(address, base_label)
         self._emit(f"addu {address}, {address}, {index}")
         self._emit(f"sw {value}, 0({address})")
 
@@ -615,24 +644,18 @@ class MIPSCodeGenerator:
         previous_end = self.current_function_end
         self.current_function_end = end_label
 
-        self._emit("addi $sp, $sp, -4")
+        frame_size = self.function_frame_sizes[id(function)]
+        self._emit("addi $sp, $sp, -8")
         self._emit("sw $ra, 0($sp)")
+        self._emit("sw $fp, 4($sp)")
+        self._emit("move $fp, $sp")
+        if frame_size:
+            self._emit(f"addi $sp, $sp, -{frame_size}")
 
-        parameter_scope = {}
-
-        for index, name in enumerate(function.params):
-            label = self.parameter_labels[(id(function), index)]
-            parameter_scope[name] = label
-
-            register = self._allocate_register()
-
-            self._emit(
-                f"lw {register}, {4 + index * 4}($sp)"
-            )
-
-            self._emit(f"sw {register}, {label}")
-
-            self._free_register(register)
+        parameter_scope = {
+            name: self.parameter_labels[(id(function), index)]
+            for index, name in enumerate(function.params)
+        }
 
         self.scopes = [
             self.global_scope.copy(),
@@ -644,9 +667,12 @@ class MIPSCodeGenerator:
         self._emit("li $v0, 0")
 
         self._emit(f"{end_label}:")
-        self._emit("lw $ra, 0($sp)")
-        self._emit("addi $sp, $sp, 4")
+        self._emit("move $sp, $fp")
+        self._emit("lw $ra, 0($fp)")
+        self._emit("lw $fp, 4($fp)")
+        self._emit("addi $sp, $sp, 8")
         self._emit("jr $ra")
 
         self.current_function_end = previous_end
         self.scopes = []
+

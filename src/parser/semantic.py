@@ -46,8 +46,6 @@ def check(program):
             else:
                 fail(node, f"Undeclared variable '{node.name}'")
         if isinstance(node, ast.FunctionCall):
-            if owner not in (None, "main") or node.name == "main":
-                fail(node, "Only one call level is supported")
             if node.name not in functions:
                 fail(node, f"Unknown function '{node.name}'")
             if len(node.args) != len(functions[node.name].params):
